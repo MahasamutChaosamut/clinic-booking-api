@@ -57,6 +57,61 @@ npm run start:dev        # รัน API ที่ http://localhost:3000
 - [ ] **Day 29** · 2026-11-26 — README: สถาปัตยกรรม, ER, วิธีรัน, ลิงก์ demo → README ที่ HR และหัวหน้าทีมอ่านเข้าใจ
 - [ ] **Day 30** · 2026-11-27 — อัปเดต CV และซ้อมเล่าโปรเจกต์ 3 นาที → CV ใหม่ใส่ลิงก์โปรเจกต์
 
+## เฟส 2: เข้าใจ Request Lifecycle + เก็บงาน 3 แผนก (5–10 ธ.ค. 2569)
+
+**เป้าหมาย:** อธิบายได้ว่า request 1 ตัววิ่งผ่านอะไรบ้างในโปรเจกต์นี้ และจับคู่กับ ASP.NET Core ได้ (รอบ MO ของ Sense วันที่ 11 ธ.ค. ทีมเขาใช้ C# .NET)
+**เวลา:** วันละ 1.5–2 ชม. เวลาที่เหลือใช้ซ้อมเล่าเรื่องและทบทวนพื้นฐาน · **ไม่ทำ UI** เดโมผ่าน Swagger ที่ /docs
+
+### ของที่มีแล้ว (ไม่ต้องทำใหม่)
+- 3 แผนก: patients (CRUD), appointments (กันจองซ้อนด้วย partial unique index), queue (check-in ออกเลขรายวัน + retry P2002, เรียกคิวผ่าน WebSocket)
+- Lifecycle ที่ใช้อยู่แล้ว: helmet/CORS (middleware) · ThrottlerGuard (APP_GUARD) · JwtAuthGuard + RolesGuard · ValidationPipe (global) + ParseIntPipe · AllExceptionsFilter (global) · PrismaService `OnModuleDestroy`
+- **ยังไม่มี:** custom Middleware, Interceptor, `OnModuleInit`/shutdown hooks, health check, กฎลำดับสถานะคิว, HN + ค้นหาคนไข้
+
+### ทุกวัน (นอกเหนือจากโค้ด)
+- **ซ้อมพูด 30 นาที** ออกเสียง + อัดเสียงฟังเอง: เรื่องจากงานจริง 1 เรื่อง (ปัญหา → หาสาเหตุ → แก้ → เรียนรู้อะไร ไม่เกิน 2 นาที) + พื้นฐานที่เคยพลาด 5 ข้อ (status code, PUT/PATCH, transaction, pagination, any/unknown)
+- **ห้ามเริ่มของใหม่** (.NET, UI, ฟีเจอร์นอกแผน) จนกว่าจะผ่านวันที่ 11 ธ.ค.
+
+### งานรายวัน
+- [ ] **Day 31** · ส. 5 ธ.ค. — **แผนที่ lifecycle** เขียน `docs/request-lifecycle.md` เอง: ไล่ `POST /queue` ทีละขั้นจาก `main.ts` → middleware → guards (เรียงลำดับ 3 ตัว) → pipes → controller → service → Prisma → filter ระบุไฟล์และบรรทัดของแต่ละขั้น + เพิ่ม **custom Middleware** ใส่ `x-request-id` ทุก request (`NestMiddleware` + `configure(consumer)`) → อธิบาย lifecycle ปากเปล่าได้ใน 1 นาที
+- [ ] **Day 32** · อา. 6 ธ.ค. — **Interceptor** log `method url status ms requestId` ทุก request (ใช้ `tap` ของ rxjs) + **GET /health** เช็ก DB ด้วย `SELECT 1` (= Day 28) + `PrismaService implements OnModuleInit` (`$connect`) และ `app.enableShutdownHooks()` → ตอบได้ว่า Interceptor ต่างจาก Middleware ยังไง (เห็นผลลัพธ์ของ handler ได้ / รู้ว่า handler ไหนถูกเรียก)
+- [ ] **Day 32.5** · อา. 6 ธ.ค. (30–60 นาที) — **เช็กเรื่องเล่า migration จากงานจริง** (ไม่ใช่เรียนใหม่) ตอบ 4 ข้อจากของจริงในงาน: มี checkpoint แยกตาม module ไหม · batch ละกี่แถว · ย้ายทั้งหมดกี่แถว (ประมาณได้) · เวลารันลดลงจริงเท่าไหร่ → **ข้อไหนยืนยันไม่ได้ ตัดทิ้ง ห้ามพูด** · จดคำตอบในโน้ตส่วนตัว ไม่ใส่ใน repo นี้
+- [ ] **Day 33** · จ. 7 ธ.ค. (สัมภาษณ์ Unicord — งานเบา) — **กฎลำดับสถานะคิว**: `call` ได้เฉพาะ `waiting` · เพิ่ม `PATCH /queue/:id/done` ได้เฉพาะ `called` · ผิดลำดับ → 409 + unit test 3 เคส → ตอบได้ว่าทำไม 409 ไม่ใช่ 400
+- [ ] **Day 34** · อ. 8 ธ.ค. — **ทดสอบคิวชนกันจริง** เขียน `scripts/race-checkin.mjs` ยิง check-in พร้อมกัน 20 ใบ (20 นัดคนละใบ) ดูผล — สมมติฐาน: retry แค่ 3 ครั้งไม่พอ บางคำขอจะได้ 500 เพราะ filter ไม่ได้แปลง P2002 (ต้องลองให้เห็นจริงก่อน) → ถ้าพังจริง แก้ให้ออกเลขแบบ atomic เช่น ตาราง `queue_counters` + `UPDATE ... SET last = last + 1 RETURNING` ใน transaction เดียวกับ insert (หรือ `pg_advisory_xact_lock`) + e2e test: 20 คำขอพร้อมกันได้เลข 1–20 ไม่ซ้ำ → **เรื่องหลักที่จะเล่าในสัมภาษณ์**
+- [ ] **Day 35** · พ. 9 ธ.ค. — **PatientInfo**: เพิ่ม `hn` (unique) + migration + `GET /patients?q=` ค้นหาจาก HN/ชื่อ · ให้ AllExceptionsFilter แปลง Prisma P2002 → 409 ที่เดียว · README เพิ่มหัวข้อ Request Lifecycle (= Day 29)
+- [ ] **Day 36** · พฤ. 10 ธ.ค. — **ไม่เขียนโค้ดใหม่** ซ้อมเดโม 3 นาที: Swagger → login → จองนัด → จองซ้ำได้ 409 → check-in → เรียกคิว → รัน race test ให้ดู · อัปเดต CV (= Day 30)
+
+ไม่ทันให้ตัดตามลำดับ: Day 35 → Day 33 · **ห้ามตัด Day 31 และ Day 34**
+
+### ตาราง NestJS ↔ ASP.NET Core (ต้องพูดได้อย่างน้อย 4 แถว)
+| ขั้น | NestJS | ASP.NET Core |
+|---|---|---|
+| ลงทะเบียน dependency | `@Module` providers, `@Injectable` | `builder.Services.AddScoped<IService, Service>()` |
+| อายุ dependency | DEFAULT (singleton) / REQUEST / TRANSIENT | Singleton / Scoped / Transient |
+| ก่อนถึง route | Middleware | Middleware (`app.Use...`) |
+| เช็กสิทธิ์ | Guard (`CanActivate`) | `[Authorize(Roles = ...)]` / authorization filter |
+| ห่อก่อน-หลัง handler | Interceptor | Action filter / middleware |
+| แปลง + ตรวจ input | Pipe + class-validator DTO | Model binding + DataAnnotations (`[ApiController]` ตอบ 400 ให้เอง) |
+| จัดการ error กลาง | Exception filter | `UseExceptionHandler` + ProblemDetails |
+| ORM / migration | Prisma (`migrate dev`) | EF Core (`dotnet ef migrations add`) |
+
+### ประโยคตอนถูกถามเรื่อง C#
+> "ตอนรอบ HR ผมทราบว่าทีมใช้ C# .NET ครับ ช่วงที่ผ่านมาผมเลือกทำความเข้าใจ lifecycle ของ backend ให้ลึกในโปรเจกต์ NestJS ที่ทำอยู่ เพราะคนที่ใช้ tool เป็นกับคนที่เข้าใจว่า request วิ่งผ่านอะไรบ้างไม่เหมือนกัน พอเข้าใจแล้ว ASP.NET Core ก็ใช้แนวคิดเดียวกัน เช่น Guard ก็คือ Authorization filter, provider scope ก็คือ AddScoped ผมพร้อมเรียน C# ตั้งแต่วันแรกครับ"
+
+### เริ่มบน Mac
+```bash
+git clone https://github.com/MahasamutChaosamut/clinic-booking-api.git
+cd clinic-booking-api
+cp .env.example .env                 # .env ไม่อยู่ใน git — ค่าใน example ใช้ dev ได้เลย
+# ต้องมี Node 20+ (node -v) และ Docker Desktop หรือ OrbStack เปิดอยู่
+docker compose up -d postgres
+npm install
+npx prisma migrate deploy && npx prisma generate
+docker compose exec -T postgres psql -U clinic -d clinic_booking < sql/day4-seed.sql
+docker compose exec -T postgres psql -U clinic -d clinic_booking < sql/day5-seed-doctors.sql
+npm run start:dev                    # http://localhost:3000/docs
+```
+ทำข้างนอก (คาเฟ่): `npm install` กับ `docker compose pull` ให้เสร็จที่บ้านก่อน เน็ตร้านอาจช้า
+
 ## แหล่งเรียน
 - https://docs.nestjs.com (Overview, Techniques, Security)
 - https://www.prisma.io/docs (Getting Started กับ PostgreSQL)
