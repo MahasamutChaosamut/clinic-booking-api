@@ -9,7 +9,7 @@ import { corsOrigins } from './common/cors-origins.js';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 
 async function bootstrap() {
-  const REQUIRED_ENV = [
+  const REQUIRED_ENV = [                                                
     'DATABASE_URL',
     'JWT_ACCESS_SECRET',
     'JWT_REFRESH_SECRET',
@@ -28,9 +28,9 @@ async function bootstrap() {
       contentSecurityPolicy: {
         directives: { upgradeInsecureRequests: isProd ? [] : null },
       },
-    }),
+    }),//middle ware for security headers
   );
-  app.enableCors({ origin: corsOrigins() });
+  app.enableCors({ origin: corsOrigins() }); //middle ware for CORS
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -38,17 +38,17 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
       transform: true,
     }),
-  );
-  app.useGlobalFilters(new AllExceptionsFilter());
+  );//Pipe for validation of incoming requests
+  app.useGlobalFilters(new AllExceptionsFilter());//exception filter for handling errors globally
   const config = new DocumentBuilder()
     .setTitle('Clinic Booking API')
     .setDescription('Patients, doctors and appointments')
     .setVersion('1.0')
     .addBearerAuth()
-    .build();
+    .build(); //building swagger documentation configuration
   const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('docs', app, document);
+  SwaggerModule.setup('docs', app, document); //setting up swagger documentation at /docs endpoint
 
-  await app.listen(process.env.PORT ?? 3000);
+  await app.listen(process.env.PORT ?? 3000);//listen on the specified port or default to 3000
 }
 await bootstrap();

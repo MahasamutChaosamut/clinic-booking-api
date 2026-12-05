@@ -4,7 +4,7 @@ import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 
 @Module({
-  imports: [JwtModule.register({ global: true })],
+  imports: [JwtModule.register({ global: true })],//guard for JWT authentication, registered globally to be used across the applications
   controllers: [AuthController],
   providers: [AuthService],
 })

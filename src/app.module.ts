@@ -16,11 +16,11 @@ import { APP_GUARD } from '@nestjs/core';
     PatientsModule,
     AppointmentsModule,
     DoctorsModule,
-    AuthModule,
+    AuthModule, 
     PrismaModule,
     QueueModule,
   ],
   controllers: [AppController],
-  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],//global guard for rate limiting
 })
 export class AppModule {}
