@@ -21,7 +21,15 @@ async function bootstrap() {
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 0));
-  app.use(helmet());
+  const isProd = process.env.NODE_ENV === 'production';
+  app.use(
+    helmet({
+      hsts: isProd,
+      contentSecurityPolicy: {
+        directives: { upgradeInsecureRequests: isProd ? [] : null },
+      },
+    }),
+  );
   app.enableCors({ origin: corsOrigins() });
 
   app.useGlobalPipes(
