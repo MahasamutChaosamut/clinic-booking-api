@@ -5,7 +5,7 @@
 ```
 POST /queue  { "appointmentId": 3 }  + Authorization: Bearer <token>
  │
- ├─ [Middleware]  helmet → CORS                                   main.ts
+ ├─ [Middleware]  helmet → CORS → RequestId                       main.ts, app.module.ts
  ├─ [Guard]       Throttler (429) → JwtAuth (401) → Roles (403)   app.module.ts, queue.controller.ts
  ├─ [Pipe]        ValidationPipe + CheckInDto (400)               main.ts, check-in.dto.ts
  ├─ [Controller]  QueueController.checkIn                         queue.controller.ts
@@ -204,6 +204,90 @@ B: สร้างเลข 6 ❌ ─┘  ชน unique → Prisma โยน P20
   - 4xx = ผู้ใช้ส่งมาผิด เป็นเรื่องปกติ ไม่ต้อง log ไม่อย่างนั้น log รก
   - 5xx = โค้ดเรามีบั๊ก ต้องเก็บ stack ไว้ไล่
   - ผู้ใช้ได้แค่ `"Internal server error"` **ไม่เห็น stack หรือรายละเอียด DB** ไม่ให้ข้อมูลภายในรั่ว
+
+---
+
+# ส่วนที่ 3: Custom Middleware `x-request-id`
+
+ติดเลข ID ให้ทุก request ถ้ามี header `x-request-id` มาแล้วใช้ค่าเดิม ถ้าไม่มีสร้างใหม่ แล้วส่งกลับใน response header
+
+## โค้ดที่เขียน
+
+[request-id.middleware.ts](../src/common/middleware/request-id.middleware.ts)
+```ts
+@Injectable()
+export class RequestIdMiddleware implements NestMiddleware {
+  use(req: Request, res: Response, next: NextFunction) {
+    const requestId = req.headers['x-request-id'] || randomUUID();
+    req.headers['x-request-id'] = requestId;   // ให้ขั้นถัดไปอ่านได้ (interceptor ใน Day 32)
+    res.setHeader('x-request-id', requestId);  // ส่งกลับให้ client
+    return next();
+  }
+}
+```
+
+ลงทะเบียนใน [app.module.ts](../src/app.module.ts#L27-L31)
+```ts
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(RequestIdMiddleware).forRoutes('*');
+  }
+}
+```
+
+ผลทดสอบ:
+| ยิง | ได้ |
+|---|---|
+| `POST /queue` ไม่มี token | 401 + `x-request-id: <UUID ใหม่>` |
+| `GET /queue` ส่ง `x-request-id: abc123` มา | 404 + `x-request-id: abc123` |
+
+## คำถาม / คำตอบของผม
+
+**Q12. middleware ตัวนี้มีไว้ทำไม · ทำไมลงทะเบียนใน `configure()` แทน `app.use()` ใน main.ts · ถ้าโดน 429 ยังได้ `x-request-id` ไหม**
+
+> ไม่ทราบที่ถามเลย รู้แค่ว่ามันเอาไว้เก็บ log เฉยๆ
+
+ผล: ✅ เรื่อง log ถูก · อีก 2 ข้อตอบไม่ได้
+
+**Q13 (ผมถามกลับ). ถ้า class มี `@Injectable()` แต่ไม่ได้ลงผ่าน `configure()` จะเป็นยังไง**
+
+**Q14 (ผมถามกลับ). `apply` ก็คือ `app.use` หรือเปล่า ถ้าใช่ ทำไมไม่เอาไปใส่ใน `app.use` เลย**
+
+## อธิบายเพิ่ม
+
+**Q12: ทำไมต้องมี request ID**
+บน server มีหลาย request วิ่งพร้อมกัน log เลยปนกัน ถ้าทุกบรรทัดมี ID ก็กรองได้ว่าบรรทัดไหนเป็นของ request ไหน และเพราะส่ง ID กลับใน response ด้วย ผู้ใช้หรือ frontend ที่เจอ error ก็แจ้ง ID มาให้ค้น log ได้ตรงตัว
+
+**Q12: โดน 429 ยังได้ ID ไหม → ได้**
+middleware รัน**ก่อน** guard ทุกตัว ผลทดสอบก็ยืนยันแล้ว `POST /queue` ที่โดน JwtAuthGuard ตัดเป็น 401 ยังได้ header กลับมา ThrottlerGuard ก็เป็น guard เหมือนกัน จึงได้เหมือนกัน
+
+**Q13: มีแค่ `@Injectable()` → ไม่ทำงาน**
+`@Injectable()` เป็นแค่ป้ายว่า "ให้ DI สร้าง class นี้ได้" ไม่ได้บอกว่าเอาไปใช้ที่ไหน ทุกอย่างใน Nest ต้องมีจุดที่เสียบเข้าระบบ
+
+| ทำแบบนี้ | ผล |
+|---|---|
+| มี `@Injectable()` เฉยๆ | ❌ Nest ไม่รู้ว่ามี class นี้ |
+| ใส่ใน `providers` | ❌ Nest สร้าง object ให้ แต่ไม่มีใครเรียก `use()` |
+| `consumer.apply(...)` ใน `configure()` | ✅ สร้างผ่าน DI และเรียก `use()` ทุก request |
+| `app.use(new RequestIdMiddleware().use)` | ⚠️ ทำงาน แต่เรา `new` เอง ไม่ผ่าน DI |
+
+จุดเสียบของแต่ละอย่าง: service → `providers` · guard → `@UseGuards` / `APP_GUARD` · middleware → `consumer.apply()` · interceptor → `@UseInterceptors` / `APP_INTERCEPTOR`
+(.NET ก็เหมือนกัน เขียน middleware ไว้แล้วถ้าไม่ได้ `app.UseMiddleware<T>()` ก็ไม่ทำงาน)
+
+**Q14: ข้างในคือ `app.use` จริง แต่ `apply()` ได้เพิ่มมา 3 อย่าง**
+1. **DI**: Nest สร้าง object ให้ inject service อื่นเข้ามาได้ ส่วน `app.use()` ต้อง `new` เอง
+2. **เลือก route ได้ละเอียด**: `.forRoutes(QueueController)`, `.exclude({ path: 'health', method: RequestMethod.GET })` ซึ่ง `app.use()` ทำได้แค่ระบุ path
+3. **ผูกกับ module ไม่ได้ผูกกับ main.ts** ⭐ e2e test ([create-test-app.ts](../test/utils/create-test-app.ts)) สร้างแอปจาก `AppModule` ตรงๆ **ไม่ได้รัน main.ts**
+   - ของใน main.ts (helmet, CORS, pipe, filter) ไม่มีตอน test ต้องเขียนซ้ำเอง (ตอนนี้ test ไม่มี helmet)
+   - ของใน AppModule (`APP_GUARD`, middleware ใน `configure()`) ไปกับ module อัตโนมัติ test ได้ด้วยโดยไม่ต้องทำอะไร
+
+> ไอเดียไว้ทีหลัง: ย้าย pipe/filter ไปเป็น `APP_PIPE` / `APP_FILTER` ใน AppModule จะได้ไม่ต้องเขียนซ้ำใน test
+
+**ประโยคตอบสัมภาษณ์**
+> "`apply()` ใน `configure()` ข้างในก็คือ `app.use` แต่ได้ DI, เลือก route หรือ controller ได้ และผูกกับ module แทน main.ts เวลา e2e test สร้างแอปจาก module ก็ได้ middleware ไปด้วย ส่วนของใน main.ts ต้องเขียนซ้ำใน test เอง"
+
+## หมายเหตุ
+- หน้า `/docs` ไม่มี `x-request-id` เพราะ `SwaggerModule.setup` ลง route ตรงกับ Express ไม่ผ่าน router ของ Nest ไม่ต้องแก้อะไร
 
 ---
 
